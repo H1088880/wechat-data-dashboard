@@ -1,6 +1,6 @@
 ---
 name: wechat-data-dashboard
-description: 一套自包含、可一键启动的微信本地数据分析大屏工具包。当用户说"安装这个 skill/分析大屏""打开/启动微信大屏""安装微信数据分析软件""解密微信聊天数据库并可视化""搭建/迁移/重建分析大屏""卡在要密钥/解不开/无法一键提取密钥""排查大屏加载慢/字体发虚/授权二维码异常/服务反复重启""搜索关键词并一键整理成Word文档""导出重要聊天记录"时使用。包内 assets/app 自带完整可运行代码与跨平台启动器：说一句即可启动服务并弹出全屏大屏，并把指定关键词的搜索结果一键整理成 Word 文档。覆盖密钥提取、SQLCipher 解密、只读解析、统计聚合、后端服务、全屏大屏、全文检索与一键整理、平台授权（飞书/钉钉/企微）。Windows/macOS/Linux 均适用。
+description: 一套自包含、可一键启动的微信本地数据分析大屏工具包。当用户说"安装这个 skill/分析大屏""打开/启动微信大屏""安装微信数据分析软件""解密微信聊天数据库并可视化""搭建/迁移/重建分析大屏""卡在要密钥/解不开/无法一键提取密钥""Mac 不能用/Mac 上取不到密钥/lldb 附加失败""排查大屏加载慢/字体发虚/授权二维码异常/服务反复重启""搜索关键词并一键整理成Word文档""导出重要聊天记录"时使用。包内 assets/app 自带完整可运行代码与跨平台启动器：说一句即可启动服务并弹出全屏大屏，并把指定关键词的搜索结果一键整理成 Word 文档。覆盖密钥提取、SQLCipher 解密、只读解析、统计聚合、后端服务、全屏大屏、全文检索与一键整理、平台授权（飞书/钉钉/企微）。Windows/macOS/Linux 均适用。
 agent_created: true
 author: 云帆-H1088880
 ---
@@ -40,6 +40,7 @@ author: 云帆-H1088880
 | 装完自检 | 跑 `python scripts/preflight.py --imports`，把结果贴给我 |
 | 打开大屏 | 帮我打开微信数据分析大屏 |
 | 卡在"要密钥" | 不用管密钥，直接点「⚡ 一键探测 + 解密 + 加载」 |
+| Mac 上取不到密钥 | 先跑 `bash scripts/一键取钥-Mac.command`，再点绿色按钮 |
 | 搜关键词出文档 | 搜索"合同"并把结果整理成 Word |
 | 怀疑版本不兼容 | 跑 `python scripts/keycheck.py`，把输出贴给我（看 HMAC 是否通过，不看版本号） |
 
@@ -48,6 +49,7 @@ author: 云帆-H1088880
 > 帮我安装这个 skill：https://github.com/H1088880/wechat-data-dashboard
 > 装完跑 `python scripts/preflight.py --imports` 自检，通过后重启客户端，再帮我打开微信数据分析大屏。
 > 如果卡在"需要密钥"，直接点「⚡ 一键探测 + 解密 + 加载」，不用填密钥。
+> 如果是在 Mac 上、客户总说"不能用"：先跑 `bash scripts/一键取钥-Mac.command`（Mac 取钥向导），再点绿色按钮。
 
 ## 指令映射（Agent 侧：听到这句话就这么做）
 
@@ -57,6 +59,7 @@ author: 云帆-H1088880
 | "自检 / 报错了 / 缺文件" | `python scripts/preflight.py --imports`，把 `✗` 行原样回给用户。**不要自行"从上游重建"缺失模块**——本包已含完整实现，重建只会引入不兼容的近似版本 |
 | "打开微信大屏" | 按上一节四步：preflight → `assets/app/launch.py` |
 | "卡在要密钥 / 解不开 / 提取失败" | 说明一键探测已内置进程内存提取（只读），让他直接点绿色按钮；仍失败就跑 `python scripts/keycheck.py`，把输出原样回给用户。**判据是页 1 HMAC 实证，不是版本号**——别把失败改写成"版本不兼容" |
+| **"Mac 不能用 / Mac 上取不到密钥 / lldb 附加失败"** | **先跑 `bash scripts/一键取钥-Mac.command`**（或 `python3 scripts/mac_key_setup.py`）。根因是 SIP + 微信 Hardened Runtime 拒绝 `lldb -p` 附加，且 macOS 后端有 save-core 非法参数与 Mach-O magic 误判两处缺陷（见 `references/pitfalls.md` 第 18 条）。向导给出重签引导 + 修正版 core 解析，失败时先 `python3 scripts/mac_key_setup.py --report-only`，把诊断原样回给用户——**不要让他反复点绿色按钮，也不要归因于微信版本** |
 | "搜 X 并整理成 Word" | `GET /api/digest?q=X`（多个关键词逗号分隔），直接下载 .docx |
 | "某个词搜不到" | 先确认关键词是否含 `-` `:` `+` `"` `(` `)` 或裸 `AND`/`OR`/`NOT`（旧版 FTS5 会把它们当语法并静默返回 0 条）；本包已修，仍 0 条就 `python scripts/preflight.py --imports` + 看 `/api/search/status` 是否 `ready` |
 | "为什么要点'从微信进程提取'？" | 那个按钮已降级为**重试/排错**入口；正常流程用一键探测即可，它会自动复用密钥环并补提取 |
@@ -139,10 +142,11 @@ author: 云帆-H1088880
 
 ### references/ — 按需加载的知识
 - `architecture.md` — 模块职责、路由、各平台数据目录、启动/守护机制。
-- `pitfalls.md` — 17 条已验证修复（消息排序/create_time 无索引、ClearType 中文发虚、
+- `pitfalls.md` — 18 条已验证修复（消息排序/create_time 无索引、ClearType 中文发虚、
   全屏窗口 z 序、watchdog 双实例、刷新过快反更慢、os.replace 占用、二维码乱码、
   漏打包导致"一键提取密钥"全平台失败、大屏链接指向开发机反代端口、返回解密丢全屏窗口、多开页面同步异常、
-  关键词带 `-`/`:`/`+` 搜不到（FTS5 语法坑）、"4.2.0 版本不兼容"的误判等）。排错优先读。
+  关键词带 `-`/`:`/`+` 搜不到（FTS5 语法坑）、"4.2.0 版本不兼容"的误判、
+  **Mac 取钥失败（SIP/Hardened Runtime + save-core 非法参数 + Mach-O magic 误判）**等）。排错优先读。
 - `platforms.md` — 飞书/钉钉/企微授权差异与二维码实现。
 
 ### scripts/ — 通用工具
@@ -151,6 +155,10 @@ author: 云帆-H1088880
   用户报"取不到密钥"时**先让他跑这个**，用密码学实证判定，不要靠版本号猜"版本不兼容"。
 - `env_probe.py` — 平台无关的环境与数据目录探测。
 - `privacy_scan.py` — 隐私回归扫描（账号/密钥/token/绝对路径/聊天标识）。
+- `mac_key_setup.py` — **macOS 取钥向导**：签名检测 → lldb dump（多语法兼容）→ 修正版 core 解析 →
+  复用 `wcdb_ctx` 逐库提取 → 页 1 HMAC 实证 → 复用 `keyring.remember_many` 写入 keyring.json。
+  `--report-only` 只诊断不改任何东西；`--resign` 才做 ad-hoc 重签（默认不执行）。
+- `一键取钥-Mac.command` — Mac 客户**双击入口**：自动找 Python3、装依赖、跑向导、失败时提示回贴诊断。
 
 ## 隐私红线
 

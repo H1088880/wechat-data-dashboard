@@ -262,3 +262,46 @@ Windows 文件锁（`os.replace` 时 SQLite 句柄未释放 → `PermissionError
 
 **教训**：跨版本兼容性要用**实证**（HMAC/试解密）判定，不能用版本号推；
 同时"对方自己改过代码"必须纳入排查清单，否则会把自家改动误判成上游不兼容。
+
+## 18. macOS"取不到密钥"：SIP/Hardened Runtime 拦截 + macOS 后端两处实现缺陷
+
+**现象**：Windows 客户一键提取正常，Mac 客户反复反馈"不能用"——点「⚡ 一键探测 + 解密 + 加载」
+停在"但是要密钥"，或 `keycap.py` 日志出现 `lldb attach failed: Not allowed to attach to process`；
+即使附加成功也可能显示"core 区域 0 个"，最终 0 个密钥。此现象与微信版本无关，与磁盘权限也无关
+（数据目录探测、salt 读取都正常）。
+
+**根因（多层叠加）**：
+1. **系统级拦截（主因）**：`keycap.py::_extract_macos` 用 `lldb -p <pid> process save-core` 附加微信进程。
+   官方微信带 Hardened Runtime 签名，macOS SIP + 内核 `task_for_pid` 检查直接拒绝调试器附加
+   （`Not allowed to attach to process`）。这是系统策略，不是权限配置或版本问题。
+2. **dump 命令有非法参数**：`keycap.py:213-214` 写的是
+   `process save-core --force --o <path>`，但 `--o` 不是 `save-core` 的合法选项；
+   较新 lldb 下会直接失败或写成错误文件名，且 `keycap.py` 只判断文件是否存在，失败被静默吞掉。
+3. **Mach-O magic 判定错误**：`keycap.py::_regions_from_core:271` 用
+   `magic != 0x464C6147`（这是 FAT magic 的 ASCII 写法）判定，而标准 64 位 Mach-O core
+   是 `0xfeedfacf` / `0xcffaedfe`；真实 core 会被判成 0 个区域，于是"附加成功但 0 个密钥"。
+4. **文档误导**：原第 17 条把"取不到密钥"归因于微信没运行 / 非同一用户 / 自行改过代码，
+   17 条中没有一个字提 SIP、Hardened Runtime、codesign；`keycheck.py` 只能说"没有密钥"，
+   说不出"为什么拿不到"，客户于是反复点按钮或误判为"版本不兼容"。
+
+**修复**：
+- 新增 `scripts/mac_key_setup.py`（自包含向导，不重写密钥逻辑）：
+  环境自检 → 签名状态检测 → 重签引导（默认不执行，需 `--resign` 显式确认）→
+  lldb dump（多语法兼容，不再用非法 `--o`）→ 修正版 Mach-O core 解析（正确 magic +
+  大小端 + `nsects`/`section.offset` 用 uint32 读取）→ 复用 `wcdb_ctx.py` 逐库提取 →
+  每库页 1 HMAC 实证 → 复用 `keyring.remember_many()` 写入 keyring.json（账号名与主程序
+  `db.list_accounts()` 一致）→ 诊断报告。
+  `--report-only` 只输出判据、不改任何东西，失败时可原样回贴。
+- 新增 `scripts/一键取钥-Mac.command`：Mac 客户双击入口，自动找 Python3、装依赖、跑向导。
+- `SKILL.md` 的"卡在要密钥"指令映射增加 Mac 分支，明确不要归因于微信版本。
+
+**验证**：
+- `python -m py_compile scripts/mac_key_setup.py` 通过；合成 Mach-O core 在小端（真实 macOS）
+  与大端下解析均通过；`wcdb_ctx` 四个函数签名与 `keyring.remember_many` 格式兼容；
+  仓库布局下 `locate_app_dir()` 正确指向 `assets/app`。
+- **边界**：作者无法在客户 Mac 上实测 lldb dump。脚本内置 `--report-only`，
+  判据是每库页 1 的 HMAC 实证，不是版本号猜测；拿到报告才能进一步校准 dump 语法。
+
+**教训**：平台相关失败要分层定位——系统策略（SIP/Hardened Runtime）→ 命令语法（lldb 参数）
+→ 解析器常量（Mach-O magic）→ 文档引导。任何一层静默失败都会表面化成"取不到密钥"；
+排错文档必须写清"为什么拿不到"，不能只教"再点一次按钮"。
